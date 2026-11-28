@@ -1,0 +1,37 @@
+#include "Mesh.h"
+#include "D3DUtil.h"
+
+void Mesh::Create(ID3D12Device* device, ID3D12GraphicsCommandList* commandList, const MeshData& data)
+{
+    const UINT vertexBytes = static_cast<UINT>(data.vertices.size() * sizeof(Vertex));
+    const UINT indexBytes  = static_cast<UINT>(data.indices.size() * sizeof(uint32_t));
+
+    m_vertexBuffer = CreateDefaultBuffer(device, commandList, data.vertices.data(), vertexBytes,
+        D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, m_vertexUpload);
+    m_indexBuffer  = CreateDefaultBuffer(device, commandList, data.indices.data(), indexBytes,
+        D3D12_RESOURCE_STATE_INDEX_BUFFER, m_indexUpload);
+
+    // 뷰: GPU 주소 + 전체 크기 + 원소 하나의 크기(또는 포맷)
+    m_vertexBufferView.BufferLocation = m_vertexBuffer->GetGPUVirtualAddress();
+    m_vertexBufferView.SizeInBytes    = vertexBytes;
+    m_vertexBufferView.StrideInBytes  = sizeof(Vertex);
+
+    m_indexBufferView.BufferLocation = m_indexBuffer->GetGPUVirtualAddress();
+    m_indexBufferView.SizeInBytes    = indexBytes;
+    m_indexBufferView.Format         = DXGI_FORMAT_R32_UINT;    // uint32_t 인덱스
+
+    m_indexCount = static_cast<UINT>(data.indices.size());
+}
+
+void Mesh::ReleaseUploadBuffers()
+{
+    m_vertexUpload.Reset();
+    m_indexUpload.Reset();
+}
+
+void Mesh::Draw(ID3D12GraphicsCommandList* commandList) const
+{
+    commandList->IASetVertexBuffers(0, 1, &m_vertexBufferView);
+    commandList->IASetIndexBuffer(&m_indexBufferView);
+    commandList->DrawIndexedInstanced(m_indexCount, 1, 0, 0, 0);
+}

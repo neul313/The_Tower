@@ -1,0 +1,23 @@
+# Visual Studio
+.vs/
+x64/
+Debug/
+Release/
+*.user
+*.VC.db
+*.VC.opendb
+*.ipch
+*.aps
+
+# vcpkg가 내려받은 라이브러리 (각자 빌드할 때 자동으로 다시 받음)
+vcpkg_installed/
+
+# 빌드 산출물
+*.obj
+*.pdb
+*.ilk
+*.idb
+*.log
+*.tlog
+*.exe
+*.cso
