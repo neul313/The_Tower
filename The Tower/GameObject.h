@@ -1,7 +1,9 @@
 #pragma once
 #include "stdafx.h"
+#include <vector>
 
 class Mesh;
+class Skeleton;
 
 // 위치, 회전, 크기. 이 셋으로 월드 행렬을 만든다.
 struct Transform
@@ -42,6 +44,11 @@ public:
     const Mesh* mesh         = nullptr;    // nullptr이면 그리지 않는다 (트리거 영역 등)
     UINT        textureIndex = 0;          // SRV 힙 칸 번호. 0 = 흰색 (정점 색 그대로)
     bool        visible      = true;
+
+    // 스킨 메시일 때만: 뼈 구조와, 이번 프레임의 뼈 최종 행렬(팔레트).
+    // 애니메이션이 매 프레임 bonePalette를 다시 계산하고, 프레임워크가 GPU로 올린다.
+    const Skeleton*                  skeleton = nullptr;
+    std::vector<DirectX::XMFLOAT4X4> bonePalette;
 
 private:
     bool m_destroyed = false;

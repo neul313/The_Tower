@@ -1,8 +1,23 @@
 #include "Scene.h"
 #include "Camera.h"
 #include "Input.h"
+#include "Skeleton.h"
 
 #include <algorithm>
+
+// ===========================================================================
+// SceneAssets
+// ===========================================================================
+void SceneAssets::SetupCharacter(GameObject* obj) const
+{
+    obj->mesh         = CharacterOrCube();
+    obj->textureIndex = characterTexture;
+    if (characterMesh && characterSkeleton)
+    {
+        obj->skeleton    = characterSkeleton;
+        obj->bonePalette = characterSkeleton->bindPalette;  // 처음엔 기본 자세
+    }
+}
 
 // ===========================================================================
 // Scene

@@ -3,24 +3,39 @@
 
 void Mesh::Create(ID3D12Device* device, ID3D12GraphicsCommandList* commandList, const MeshData& data)
 {
-    const UINT vertexBytes = static_cast<UINT>(data.vertices.size() * sizeof(Vertex));
-    const UINT indexBytes  = static_cast<UINT>(data.indices.size() * sizeof(uint32_t));
+    m_skinned = false;
+    CreateBuffers(device, commandList, data.vertices.data(),
+                  static_cast<UINT>(data.vertices.size() * sizeof(Vertex)), sizeof(Vertex), data.indices);
+}
 
-    m_vertexBuffer = CreateDefaultBuffer(device, commandList, data.vertices.data(), vertexBytes,
+void Mesh::CreateSkinned(ID3D12Device* device, ID3D12GraphicsCommandList* commandList, const SkinnedMeshData& data)
+{
+    m_skinned = true;
+    CreateBuffers(device, commandList, data.vertices.data(),
+                  static_cast<UINT>(data.vertices.size() * sizeof(SkinnedVertex)), sizeof(SkinnedVertex), data.indices);
+}
+
+void Mesh::CreateBuffers(ID3D12Device* device, ID3D12GraphicsCommandList* commandList,
+                         const void* vertexData, UINT vertexBytes, UINT vertexStride,
+                         const std::vector<uint32_t>& indices)
+{
+    const UINT indexBytes = static_cast<UINT>(indices.size() * sizeof(uint32_t));
+
+    m_vertexBuffer = CreateDefaultBuffer(device, commandList, vertexData, vertexBytes,
         D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, m_vertexUpload);
-    m_indexBuffer  = CreateDefaultBuffer(device, commandList, data.indices.data(), indexBytes,
+    m_indexBuffer  = CreateDefaultBuffer(device, commandList, indices.data(), indexBytes,
         D3D12_RESOURCE_STATE_INDEX_BUFFER, m_indexUpload);
 
     // 뷰: GPU 주소 + 전체 크기 + 원소 하나의 크기(또는 포맷)
     m_vertexBufferView.BufferLocation = m_vertexBuffer->GetGPUVirtualAddress();
     m_vertexBufferView.SizeInBytes    = vertexBytes;
-    m_vertexBufferView.StrideInBytes  = sizeof(Vertex);
+    m_vertexBufferView.StrideInBytes  = vertexStride;
 
     m_indexBufferView.BufferLocation = m_indexBuffer->GetGPUVirtualAddress();
     m_indexBufferView.SizeInBytes    = indexBytes;
     m_indexBufferView.Format         = DXGI_FORMAT_R32_UINT;    // uint32_t 인덱스
 
-    m_indexCount = static_cast<UINT>(data.indices.size());
+    m_indexCount = static_cast<UINT>(indices.size());
 }
 
 void Mesh::ReleaseUploadBuffers()

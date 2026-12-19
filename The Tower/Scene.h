@@ -7,6 +7,7 @@
 
 class Camera;
 class Mesh;
+class Skeleton;
 class SceneManager;
 
 // 장면들이 같이 쓰는 리소스. GPU 리소스는 프레임워크가 만들고, 장면은 가리키기만 한다.
@@ -14,12 +15,20 @@ class SceneManager;
 struct SceneAssets
 {
     const Mesh* cubeMesh           = nullptr;
-    const Mesh* characterMesh      = nullptr;   // 모델 파일이 없으면 nullptr
+    const Mesh* characterMesh      = nullptr;   // 모델 파일이 없으면 nullptr (스킨 메시)
+    const Skeleton* characterSkeleton = nullptr; // 캐릭터 뼈 구조
     UINT        characterTexture   = 0;         // SRV 힙 칸 번호 (없으면 0 = 흰색)
     float       characterYawOffset = 0.0f;      // 모델이 처음 바라보는 방향 보정
     int         titleTexture       = -1;        // 타이틀 그림 SRV 칸 번호. 파일이 없으면 -1
+    const Mesh* courtyardMesh      = nullptr;   // 배경 모델. 파일이 없으면 nullptr
+    UINT        courtyardTexture   = 0;         // 배경 텍스처 칸 (없으면 0 = 흰색)
+    float       courtyardMinY      = 0.0f;      // 배경 모델의 가장 낮은 y (원래 크기 기준)
 
     const Mesh* CharacterOrCube() const { return characterMesh ? characterMesh : cubeMesh; }
+
+    // 오브젝트를 캐릭터로 설정한다: 메시, 텍스처, 뼈, 기본 자세 팔레트까지.
+    // 캐릭터는 스킨 메시라 뼈 없이 그리면 안 되므로, 캐릭터는 항상 이 함수로 설정할 것.
+    void SetupCharacter(GameObject* obj) const;
 };
 
 // ===========================================================================

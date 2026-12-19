@@ -9,9 +9,8 @@
 
 using namespace DirectX;
 
-// 모델 크기가 제각각(cm/m 단위 차이 등)이라 확인용으로 원점 중심, 가장 긴 변 2로 맞춘다.
-// 실제 게임에서는 모델러와 단위를 정하고 이 함수는 빼야 한다.
-static void NormalizeToSize2(MeshData& data)
+// 정점 위치의 최소/최대를 구해 data.boundsMin/Max에 넣는다.
+static void ComputeBounds(MeshData& data)
 {
     XMFLOAT3 minP(FLT_MAX, FLT_MAX, FLT_MAX);
     XMFLOAT3 maxP(-FLT_MAX, -FLT_MAX, -FLT_MAX);
@@ -21,6 +20,17 @@ static void NormalizeToSize2(MeshData& data)
         minP.y = (std::min)(minP.y, v.position.y);  maxP.y = (std::max)(maxP.y, v.position.y);
         minP.z = (std::min)(minP.z, v.position.z);  maxP.z = (std::max)(maxP.z, v.position.z);
     }
+    data.boundsMin = minP;
+    data.boundsMax = maxP;
+}
+
+// 모델 크기가 제각각(cm/m 단위 차이 등)이라 확인용으로 원점 중심, 가장 긴 변 2로 맞춘다.
+// 실제 게임에서는 모델러와 단위를 정하고 이 함수는 빼야 한다.
+static void NormalizeToSize2(MeshData& data)
+{
+    ComputeBounds(data);
+    const XMFLOAT3 minP = data.boundsMin;
+    const XMFLOAT3 maxP = data.boundsMax;
 
     const float sizeX   = maxP.x - minP.x;
     const float sizeY   = maxP.y - minP.y;
@@ -39,7 +49,7 @@ static void NormalizeToSize2(MeshData& data)
 }
 
 // 재질에서 베이스 컬러 텍스처의 파일 이름을 찾는다. 없으면 빈 문자열.
-static std::string FindDiffuseTextureName(const aiScene* scene)
+std::string FindDiffuseTextureName(const aiScene* scene)
 {
     for (unsigned int i = 0; i < scene->mNumMaterials; ++i)
     {
@@ -59,7 +69,7 @@ static std::string FindDiffuseTextureName(const aiScene* scene)
     return {};
 }
 
-MeshData LoadModel(const std::string& path)
+MeshData LoadModel(const std::string& path, bool normalize, const std::string& textureFolder)
 {
     Assimp::Importer importer;
 
@@ -78,7 +88,10 @@ MeshData LoadModel(const std::string& path)
     // 파일 안의 메시 여러 개를 정점 버퍼 하나로 합친다.
     MeshData data;
     data.diffuseTexture = FindDiffuseTextureName(scene);
-    const bool hasTexture = !data.diffuseTexture.empty();
+    // 텍스처 이름이 있어도 파일이 Assets에 없으면 흰 텍스처가 쓰이므로,
+    // 그때는 텍스처 모드로 읽지 않는다. (흰 정점 x 흰 텍스처 = 모양이 안 보이는 흰 덩어리)
+    const bool hasTexture = !data.diffuseTexture.empty() &&
+                            std::filesystem::exists(textureFolder + data.diffuseTexture);
     for (unsigned int m = 0; m < scene->mNumMeshes; ++m)
     {
         const aiMesh* mesh = scene->mMeshes[m];
@@ -133,7 +146,17 @@ MeshData LoadModel(const std::string& path)
     if (data.indices.empty())
         throw std::runtime_error("Assimp: no triangles in " + path);
 
-    NormalizeToSize2(data);
+    if (normalize) NormalizeToSize2(data);
+    ComputeBounds(data);
+
+    // 크기 확인용: 출력 창에 모델 크기와 바닥(최소 y)을 찍는다.
+    char msg[256];
+    sprintf_s(msg, "[Model] %s  size %.2f x %.2f x %.2f  minY %.2f  texture '%s'%s\n",
+              path.c_str(),
+              data.boundsMax.x - data.boundsMin.x, data.boundsMax.y - data.boundsMin.y,
+              data.boundsMax.z - data.boundsMin.z, data.boundsMin.y,
+              data.diffuseTexture.c_str(), hasTexture ? "" : " (not used)");
+    OutputDebugStringA(msg);
     return data;
 }
 

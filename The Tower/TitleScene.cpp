@@ -9,15 +9,14 @@ void TitleScene::OnEnter()
 {
     if (GetAssets().titleTexture >= 0)
     {
-        // 그림을 화면 전체에 깐다.
+        // Assets/title.png가 있으면 그 그림을 화면 전체에 깐다.
         SetBackgroundTexture(GetAssets().titleTexture);
     }
     else
     {
-        // 그림이 없으면 전처럼 캐릭터가 돈다. 혹시 모르니까 대비
+        // 그림이 없으면 전처럼 캐릭터가 돈다.
         Spinner* hero = Spawn<Spinner>();
-        hero->mesh         = GetAssets().CharacterOrCube();
-        hero->textureIndex = GetAssets().characterTexture;
+        GetAssets().SetupCharacter(hero);
         hero->spinSpeed    = 0.5f;
     }
 

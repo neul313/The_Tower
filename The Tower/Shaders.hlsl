@@ -41,6 +41,40 @@ VSOutput VSMain(VSInput input)
     return output;
 }
 
+// ===========================================================================
+// 스킨 메시 (뼈가 있는 캐릭터)
+//   정점마다 뼈 최대 4개와 가중치를 받아, 뼈 행렬 4개로 옮긴 위치를 가중치대로 섞는다.
+//   그다음부터는 VSMain과 같다 (월드 -> 뷰 x 투영).
+// ===========================================================================
+cbuffer cbSkin : register(b2)
+{
+    float4x4 gBones[128];       // Skeleton::kMaxBones와 같아야 한다. CPU에서 전치해서 넣는다
+};
+
+struct VSSkinnedInput
+{
+    float3 position : POSITION;
+    float4 color    : COLOR;
+    float2 uv       : TEXCOORD;
+    uint4  indices  : BLENDINDICES; // 뼈 번호 4개
+    float4 weights  : BLENDWEIGHT;  // 가중치 4개 (합 = 1)
+};
+
+VSOutput VSSkinned(VSSkinnedInput input)
+{
+    float3 posL = float3(0.0f, 0.0f, 0.0f);
+    [unroll]
+    for (int i = 0; i < 4; ++i)
+        posL += input.weights[i] * mul(float4(input.position, 1.0f), gBones[input.indices[i]]).xyz;
+
+    VSOutput output;
+    float4 posW     = mul(float4(posL, 1.0f), gWorld);
+    output.position = mul(posW, gViewProj);
+    output.color    = input.color;
+    output.uv       = input.uv;
+    return output;
+}
+
 float4 PSMain(VSOutput input) : SV_TARGET
 {
     // 텍스처에서 uv 위치의 색을 읽어 정점 색과 곱한다.

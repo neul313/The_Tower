@@ -156,6 +156,7 @@
     <ClCompile Include="ModelLoader.cpp" />
     <ClCompile Include="Player.cpp" />
     <ClCompile Include="Scene.cpp" />
+    <ClCompile Include="Skeleton.cpp" />
     <ClCompile Include="TextureLoader.cpp" />
     <ClCompile Include="TitleScene.cpp" />
   </ItemGroup>
@@ -171,6 +172,7 @@
     <ClInclude Include="ModelLoader.h" />
     <ClInclude Include="Player.h" />
     <ClInclude Include="Scene.h" />
+    <ClInclude Include="Skeleton.h" />
     <ClInclude Include="stdafx.h" />
     <ClInclude Include="TextureLoader.h" />
     <ClInclude Include="TitleScene.h" />

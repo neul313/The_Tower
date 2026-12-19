@@ -2,14 +2,14 @@
 #include "D3DUtil.h"
 #include "TitleScene.h"
 
+#include <algorithm>
+
 using namespace DirectX;
 
 // ===========================================================================
 // 공용 도우미 (TransitionBarrier 등은 D3DUtil.h로 옮겼다)
 // ===========================================================================
 // 실행 중에 .hlsl 파일을 읽어 컴파일한다. 오류가 있으면 컴파일러 메시지를 예외로 던진다.
-// ===========================================================================
-
 static ComPtr<ID3DBlob> CompileShader(const wchar_t* file, const char* entry, const char* target)
 {
     UINT flags = 0;
@@ -62,6 +62,7 @@ void GameFramework::Initialize(HWND hWnd, UINT width, UINT height)
     BuildTexture("", 0);                        // 0번 = 1x1 흰색 (큐브, 바닥용)
     m_hasCharacterTexture = BuildTexture("character_Color.jpg", 1);   // 1번 = 캐릭터 (Assets 폴더 기준 파일 이름만)
     m_hasTitleTexture     = BuildTexture("title.png", 2);             // 2번 = 타이틀 그림
+    m_hasCourtyardTexture = BuildTexture(m_courtyardTextureName, 3);  // 3번 = 배경 (FBX가 가리키는 이름)
     ThrowIfFailed(m_commandList->Close());
     ID3D12CommandList* lists[] = { m_commandList.Get() };
     m_commandQueue->ExecuteCommandLists(1, lists);
@@ -70,18 +71,23 @@ void GameFramework::Initialize(HWND hWnd, UINT width, UINT height)
     // 복사가 끝났으니 업로드 버퍼는 더 필요 없다.
     m_cubeMesh->ReleaseUploadBuffers();
     if (m_characterMesh) m_characterMesh->ReleaseUploadBuffers();
+    if (m_courtyardMesh) m_courtyardMesh->ReleaseUploadBuffers();
     for (auto& upload : m_textureUploads) upload.Reset();
 
     // 카메라: 시야각 45도, 화면 비율은 창 크기에서
-    m_camera.SetLens(XM_PIDIV4, static_cast<float>(m_width) / static_cast<float>(m_height), 0.1f, 100.0f);
+    m_camera.SetLens(XM_PIDIV4, static_cast<float>(m_width) / static_cast<float>(m_height), 0.1f, 500.0f);   // 배경이 커서 먼 쪽을 500까지
     m_camera.SetTargetHeight(0.3f);                     // 모델 중심보다 조금 위(가슴 쪽)를 본다
 
     // 장면: 리소스를 넘겨주고 타이틀부터 시작
     SceneAssets assets;
     assets.cubeMesh           = m_cubeMesh.get();
     assets.characterMesh      = m_characterMesh.get();
+    assets.characterSkeleton  = m_characterSkeleton.get();
     assets.characterTexture   = (m_characterMesh && m_hasCharacterTexture) ? 1 : 0;
     assets.titleTexture       = m_hasTitleTexture ? 2 : -1;
+    assets.courtyardMesh      = m_courtyardMesh.get();
+    assets.courtyardTexture   = m_hasCourtyardTexture ? 3 : 0;
+    assets.courtyardMinY      = m_courtyardMinY;
     assets.characterYawOffset = XM_PI;      // 이 모델은 -Z를 보고 있어서 180도 돌려 준다
     m_sceneManager.Initialize(&m_camera, assets);
     m_sceneManager.ChangeScene(std::make_unique<TitleScene>());
@@ -324,7 +330,7 @@ void GameFramework::Resize(UINT width, UINT height)
 // ---------------------------------------------------------------------------
 void GameFramework::BuildRootSignature()
 {
-    D3D12_ROOT_PARAMETER params[3]{};
+    D3D12_ROOT_PARAMETER params[4]{};
 
     // 0: 오브젝트 상수 버퍼
     params[0].ParameterType             = D3D12_ROOT_PARAMETER_TYPE_CBV;
@@ -350,6 +356,12 @@ void GameFramework::BuildRootSignature()
     params[2].Descriptor.ShaderRegister = 1;    // register(b1)
     params[2].Descriptor.RegisterSpace  = 0;
     params[2].ShaderVisibility          = D3D12_SHADER_VISIBILITY_VERTEX;
+
+    // 3: 뼈 팔레트 (스킨 메시만 쓴다). 스킨 오브젝트마다 다른 칸을 가리킨다.
+    params[3].ParameterType             = D3D12_ROOT_PARAMETER_TYPE_CBV;
+    params[3].Descriptor.ShaderRegister = 2;    // register(b2)
+    params[3].Descriptor.RegisterSpace  = 0;
+    params[3].ShaderVisibility          = D3D12_SHADER_VISIBILITY_VERTEX;
 
     // 샘플러: 텍스처를 어떻게 읽을지. 바뀔 일이 없어서 루트 시그니처에 고정해 둔다.
     D3D12_STATIC_SAMPLER_DESC sampler{};
@@ -456,6 +468,20 @@ void GameFramework::BuildPipelineState()
 
     ThrowIfFailed(m_device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&m_pipelineState)));
 
+    // --- 스킨 메시용 PSO: 정점 셰이더와 입력 레이아웃만 다르다 (SkinnedVertex와 1:1) ---
+    ComPtr<ID3DBlob> skinnedVS = CompileShader(L"Shaders.hlsl", "VSSkinned", "vs_5_1");
+    D3D12_INPUT_ELEMENT_DESC skinnedLayout[] =
+    {
+        { "POSITION",     0, DXGI_FORMAT_R32G32B32_FLOAT,    0,  0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+        { "COLOR",        0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 12, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+        { "TEXCOORD",     0, DXGI_FORMAT_R32G32_FLOAT,       0, 28, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+        { "BLENDINDICES", 0, DXGI_FORMAT_R8G8B8A8_UINT,      0, 36, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+        { "BLENDWEIGHT",  0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 40, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+    };
+    pso.VS          = { skinnedVS->GetBufferPointer(), skinnedVS->GetBufferSize() };
+    pso.InputLayout = { skinnedLayout, _countof(skinnedLayout) };
+    ThrowIfFailed(m_device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&m_skinnedPSO)));
+
     // --- 전체 화면 그림용 PSO: 위 설정을 복사해서 몇 가지만 바꾼다 ---
     ComPtr<ID3DBlob> fullscreenVS = CompileShader(L"Shaders.hlsl", "VSFullscreen", "vs_5_1");
     ComPtr<ID3DBlob> fullscreenPS = CompileShader(L"Shaders.hlsl", "PSFullscreen", "ps_5_1");
@@ -487,6 +513,7 @@ struct PassConstants
 
 static constexpr UINT64 kObjectCBSize = AlignConstantBufferSize(sizeof(ObjectConstants));   // 256
 static constexpr UINT64 kPassCBSize   = AlignConstantBufferSize(sizeof(PassConstants));     // 256
+static constexpr UINT64 kSkinCBSize   = AlignConstantBufferSize(sizeof(XMFLOAT4X4) * Skeleton::kMaxBones);  // 8192
 
 void GameFramework::BuildConstantBuffers()
 {
@@ -508,6 +535,12 @@ void GameFramework::BuildConstantBuffers()
             &heapProps, D3D12_HEAP_FLAG_NONE, &passDesc,
             D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&frame.passCB)));
         ThrowIfFailed(frame.passCB->Map(0, &noRead, reinterpret_cast<void**>(&frame.passCBMapped)));
+
+        D3D12_RESOURCE_DESC skinDesc = BufferDesc(kSkinCBSize * kMaxSkinnedObjects);
+        ThrowIfFailed(m_device->CreateCommittedResource(
+            &heapProps, D3D12_HEAP_FLAG_NONE, &skinDesc,
+            D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&frame.skinCB)));
+        ThrowIfFailed(frame.skinCB->Map(0, &noRead, reinterpret_cast<void**>(&frame.skinCBMapped)));
     }
 }
 
@@ -515,7 +548,8 @@ void GameFramework::BuildConstantBuffers()
 // 9) 메시: 큐브는 항상, 캐릭터는 파일이 있을 때만
 // ---------------------------------------------------------------------------
 // 모델 파일 경로. 실행 위치(프로젝트 폴더) 기준.
-static const char* kModelPath = "Assets/character_2_clean.fbx";
+static const char* kModelPath     = "Assets/character.fbx";
+static const char* kCourtyardPath = "Assets/Tower_Courtyard.fbx";
 
 void GameFramework::BuildMeshes()
 {
@@ -524,8 +558,22 @@ void GameFramework::BuildMeshes()
 
     if (std::filesystem::exists(kModelPath))
     {
+        // 캐릭터는 뼈까지 읽는다. (뼈 계층은 출력 창에 트리로 찍힌다)
+        SkinnedMeshData character = LoadSkinnedModel(kModelPath);
         m_characterMesh = std::make_unique<Mesh>();
-        m_characterMesh->Create(m_device.Get(), m_commandList.Get(), LoadModel(kModelPath));
+        m_characterMesh->CreateSkinned(m_device.Get(), m_commandList.Get(), character);
+        m_characterSkeleton = std::make_unique<Skeleton>(std::move(character.skeleton));
+    }
+
+    // 배경: 크기를 정규화하지 않고 원래 크기로 읽는다. (크기는 FloorScene에서 scale로 맞춘다)
+    if (std::filesystem::exists(kCourtyardPath))
+    {
+        MeshData courtyard = LoadModel(kCourtyardPath, false);
+        m_courtyardTextureName = courtyard.diffuseTexture;
+        m_courtyardMinY        = courtyard.boundsMin.y;
+
+        m_courtyardMesh = std::make_unique<Mesh>();
+        m_courtyardMesh->Create(m_device.Get(), m_commandList.Get(), courtyard);
     }
 }
 
@@ -679,6 +727,23 @@ void GameFramework::Update(float dt)
         XMStoreFloat4x4(&obj.world, XMMatrixTranspose(objects[i]->transform.GetWorld()));
         std::memcpy(frame.objectCBMapped + i * kObjectCBSize, &obj, sizeof(obj));   // i번 칸
     }
+
+    // --- 뼈 팔레트: 스킨 오브젝트마다 skinCB의 빈 칸 하나에 올린다 ---
+    m_skinSlots.assign(objects.size(), -1);
+    UINT nextSlot = 0;
+    for (size_t i = 0; i < objects.size(); ++i)
+    {
+        const GameObject& obj = *objects[i];
+        if (!obj.mesh || !obj.mesh->IsSkinned() || !obj.skeleton || obj.bonePalette.empty()) continue;
+        if (nextSlot >= kMaxSkinnedObjects) break;      // 칸이 모자라면 나머지는 안 그린다
+
+        XMFLOAT4X4* dst = reinterpret_cast<XMFLOAT4X4*>(frame.skinCBMapped + nextSlot * kSkinCBSize);
+        const size_t boneCount = (std::min)(obj.bonePalette.size(), static_cast<size_t>(Skeleton::kMaxBones));
+        for (size_t b = 0; b < boneCount; ++b)
+            XMStoreFloat4x4(&dst[b], XMMatrixTranspose(XMLoadFloat4x4(&obj.bonePalette[b])));   // HLSL용 전치
+
+        m_skinSlots[i] = static_cast<int>(nextSlot++);
+    }
 }
 
 void GameFramework::UpdateTitle()
@@ -748,12 +813,30 @@ void GameFramework::Render()
     }
 
     // --- 3D 물체: 물체마다 상수 버퍼 칸, 텍스처 칸, 메시가 바뀐다 ---
-    m_commandList->SetPipelineState(m_pipelineState.Get());
+    // 스킨 메시는 다른 PSO와 뼈 팔레트(3번 파라미터)가 필요하다. PSO는 바뀔 때만 다시 설정한다.
+    const D3D12_GPU_VIRTUAL_ADDRESS skinCBBase = frame.skinCB->GetGPUVirtualAddress();
+    m_commandList->SetGraphicsRootConstantBufferView(3, skinCBBase);   // 비워 두지 않도록 기본값
+    ID3D12PipelineState* currentPSO = m_pipelineState.Get();
+    m_commandList->SetPipelineState(currentPSO);
+
     const size_t objectCount = scene ? scene->GetObjects().size() : 0;
     for (size_t i = 0; i < objectCount; ++i)
     {
         const GameObject& obj = *scene->GetObjects()[i];
         if (!obj.visible || !obj.mesh) continue;
+
+        ID3D12PipelineState* wantPSO = m_pipelineState.Get();
+        if (obj.mesh->IsSkinned())
+        {
+            if (i >= m_skinSlots.size() || m_skinSlots[i] < 0) continue;   // 뼈 팔레트가 없으면 그리지 않는다
+            wantPSO = m_skinnedPSO.Get();
+            m_commandList->SetGraphicsRootConstantBufferView(3, skinCBBase + m_skinSlots[i] * kSkinCBSize);
+        }
+        if (wantPSO != currentPSO)
+        {
+            m_commandList->SetPipelineState(wantPSO);
+            currentPSO = wantPSO;
+        }
 
         // i번 오브젝트 = 오브젝트 CB의 i번 칸 (Update에서 채운 곳)
         m_commandList->SetGraphicsRootConstantBufferView(0, objectCBBase + i * kObjectCBSize);

@@ -19,15 +19,6 @@
 //   한 벌만 있으면? CPU가 다음 프레임 행렬을 쓰는 순간 GPU가 아직 읽고 있던 값이 바뀌어 버린다.
 //   그래서 지금까지는 매 프레임 WaitForGpu()로 GPU가 끝날 때까지 CPU가 놀고 있었다.
 // ---------------------------------------------------------------------------
-// !! 주의할 점 !!
-//  프레임 리소스(3벌) 때문에 CPU는 GPU보다 최대 2프레임 앞서 간다. (수직동기화와는 무관)
-//  CPU에서 안 쓰게 된 메시, 텍스처라도 GPU는 아직 그리는 중일 수 있으므로
-//  해제하기 전에 반드시 WaitForGpu()를 먼저 부른다.
-//  예) 층이 바뀔 때 그 층 전용 리소스를 내리는 경우
-// ----------------------------------------------------------------------------
-
-
-
 struct FrameResource
 {
     ComPtr<ID3D12CommandAllocator> commandAllocator;   // 명령 메모리. GPU가 실행을 끝내야 Reset 가능
@@ -36,6 +27,8 @@ struct FrameResource
     UINT8*                 objectCBMapped = nullptr;
     ComPtr<ID3D12Resource> passCB;                      // 패스 상수 버퍼 (뷰 x 투영)
     UINT8*                 passCBMapped   = nullptr;
+    ComPtr<ID3D12Resource> skinCB;                      // 뼈 팔레트 (뼈 128개 x 스킨 오브젝트 kMaxSkinnedObjects개)
+    UINT8*                 skinCBMapped   = nullptr;
 
     // 이 프레임의 명령이 끝나면 펜스가 이 값이 된다. 0이면 아직 한 번도 안 씀.
     UINT64 fenceValue = 0;
@@ -79,7 +72,10 @@ private:
     void Update(float dt);      // dt = 지난 프레임부터 흐른 시간(초)
     void Render();
     void BeginFrame();          // 다음 프레임 리소스로 넘어가고, GPU가 그걸 아직 쓰고 있으면 기다린다
-    void WaitForGpu();          // GPU가 지금까지 받은 명령을 전부 끝낼 때까지 기다린다 (초기화, 크기 변경, 종료 때만)
+    // GPU가 지금까지 받은 명령을 전부 끝낼 때까지 기다린다. 매 프레임 부르면 프레임 리소스 의미가 없어진다.
+    // 부르는 때: 초기화 업로드 후, 창 크기 변경 전, 종료 전,
+    //            그리고 GPU 리소스(메시, 텍스처, 버퍼)를 해제하기 직전 (GPU가 아직 쓰고 있을 수 있음)
+    void WaitForGpu();
     void UpdateTitle();         // 창 제목에 FPS 표시
 
 private:
@@ -88,8 +84,9 @@ private:
     static constexpr DXGI_FORMAT kDepthFormat      = DXGI_FORMAT_D24_UNORM_S8_UINT;
 
     static constexpr UINT kMaxObjects   = Scene::kMaxObjects;  // 오브젝트 상수 버퍼 칸 수
+    static constexpr UINT kMaxSkinnedObjects = 32;  // 한 프레임에 그릴 수 있는 스킨 오브젝트(캐릭터, 몬스터) 수
     static constexpr UINT kFrameCount   = 3;    // 프레임 리소스 벌 수. GPU보다 최대 2프레임 앞서 갈 수 있다
-    static constexpr UINT kTextureSlots = 3;    // SRV 힙 칸 수. 0 = 흰색, 1 = 캐릭터, 2 = 타이틀 그림
+    static constexpr UINT kTextureSlots = 4;    // SRV 힙 칸 수. 0 = 흰색, 1 = 캐릭터, 2 = 타이틀 그림, 3 = 배경
 
     HWND m_hWnd   = nullptr;
     UINT m_width  = 0;
@@ -135,16 +132,25 @@ private:
     ComPtr<ID3D12RootSignature> m_rootSignature;
     ComPtr<ID3D12PipelineState> m_pipelineState;
     ComPtr<ID3D12PipelineState> m_fullscreenPSO;     // 전체 화면 그림용 (깊이 X, 정점 버퍼 X)
+    ComPtr<ID3D12PipelineState> m_skinnedPSO;        // 스킨 메시용 (정점에 뼈 번호, 가중치)
+
+    std::vector<int> m_skinSlots;   // 오브젝트 i의 뼈 팔레트가 skinCB 몇 번 칸에 있는지. -1 = 스킨 아님
 
     // 메시. 여러 오브젝트가 같은 메시를 가리킬 수 있다.
+    // [주의] 실행 중에 메시나 텍스처를 해제하려면 먼저 WaitForGpu() (Mesh.h 주석 참고)
     std::unique_ptr<Mesh> m_cubeMesh;
-    std::unique_ptr<Mesh> m_characterMesh;      // 모델 파일이 없으면 nullptr
+    std::unique_ptr<Mesh> m_characterMesh;      // 모델 파일이 없으면 nullptr (스킨 메시)
+    std::unique_ptr<Skeleton> m_characterSkeleton;  // 캐릭터 뼈 구조
+    std::unique_ptr<Mesh> m_courtyardMesh;      // 배경 (Tower_Courtyard.fbx). 없으면 nullptr
+    std::string           m_courtyardTextureName;   // 배경 FBX가 가리키는 텍스처 파일 이름
+    float                 m_courtyardMinY = 0.0f;   // 배경 모델의 가장 낮은 y (바닥 맞추기용)
 
     // 텍스처 (칸 번호 = GameObject::textureIndex)
     ComPtr<ID3D12Resource> m_textures[kTextureSlots];
     ComPtr<ID3D12Resource> m_textureUploads[kTextureSlots];    // 초기화 때 복사가 끝나면 해제
     bool m_hasCharacterTexture = false;
     bool m_hasTitleTexture     = false;
+    bool m_hasCourtyardTexture = false;
 
     // 프레임 리소스 (명령 할당자 + 상수 버퍼). m_frameIndex번을 이번 프레임에 쓴다.
     FrameResource m_frames[kFrameCount];

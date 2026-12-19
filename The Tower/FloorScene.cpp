@@ -22,30 +22,53 @@ FloorScene::FloorScene(int floor)
 {
     swprintf_s(m_name, L"Floor %d / %d", m_floor, kTopFloor);
 }
-
+// ---------------------------------------------------------------------------
+// 11.12 수정
 // ---------------------------------------------------------------------------
 // 배치. 크기 감각: 캐릭터와 큐브는 모두 높이 2(-1 ~ +1)라서 원점에 두면 발이 y = -1에 온다.
 // 그래서 바닥 윗면을 y = -1에 맞춘다.
 // ---------------------------------------------------------------------------
+// 배경(Tower_Courtyard.fbx) 크기와 위치 조절값.
+//   캐릭터는 키가 약 2 유닛이다. 출력 창의 "[Model] ...Tower_Courtyard.fbx size ..." 줄을 보고 맞춘다.
+//     size가 수천이면 cm 단위 -> 0.01,  수십이면 m 단위 -> 1.0 근처에서 조절
+static constexpr float kCourtyardScale = 0.03f;
+//   바닥 높이는 자동으로 맞춘다 (모델의 가장 낮은 점이 y = -1, 캐릭터 발 높이에 오게).
+//   가장 낮은 점이 땅이 아니라 땅 아래 장식 등이면 여기서 위아래로 보정한다.
+static constexpr float kCourtyardExtraY = -0.2f;
+
 void FloorScene::OnEnter()
 {
     const SceneAssets& assets = GetAssets();
 
-    // 바닥: 큐브를 납작하게 (20 x 0.1 x 20). 윗면이 y = -1이 되도록 가운데를 -1.05에
-    GameObject* floor = Spawn<GameObject>();
-    floor->mesh               = assets.cubeMesh;
-    floor->transform.scale    = XMFLOAT3(10.0f, 0.05f, 10.0f);
-    floor->transform.position = XMFLOAT3(0.0f, -1.05f, 0.0f);
-
-    // 기둥 4개
-    const float pillarPos[4][2] = { { -5, -5 }, { 5, -5 }, { -5, 5 }, { 5, 5 } };
-    for (const auto& p : pillarPos)
+    if (assets.courtyardMesh)
     {
-        GameObject* pillar = Spawn<GameObject>();
-        pillar->mesh               = assets.cubeMesh;
-        pillar->transform.scale    = XMFLOAT3(0.4f, 1.5f, 0.4f);
-        pillar->transform.position = XMFLOAT3(p[0], 0.5f, p[1]);   // 바닥(-1)부터 높이 3
+        // 배경 모델: 크기를 맞추고, 가장 낮은 점이 y = -1(캐릭터 발)에 오도록 올리거나 내린다.
+        GameObject* courtyard = Spawn<GameObject>();
+        courtyard->mesh               = assets.courtyardMesh;
+        courtyard->textureIndex       = assets.courtyardTexture;
+        courtyard->transform.scale    = XMFLOAT3(kCourtyardScale, kCourtyardScale, kCourtyardScale);
+        courtyard->transform.position = XMFLOAT3(
+            0.0f, -1.0f - assets.courtyardMinY * kCourtyardScale + kCourtyardExtraY, 0.0f);
     }
+    else
+    {
+        // 배경 파일이 없으면 전처럼 큐브 바닥과 기둥
+        GameObject* floor = Spawn<GameObject>();
+        floor->mesh               = assets.cubeMesh;
+        floor->transform.scale    = XMFLOAT3(10.0f, 0.05f, 10.0f);
+        floor->transform.position = XMFLOAT3(0.0f, -1.05f, 0.0f);
+
+        const float pillarPos[4][2] = { { -5, -5 }, { 5, -5 }, { -5, 5 }, { 5, 5 } };
+        for (const auto& p : pillarPos)
+        {
+            GameObject* pillar = Spawn<GameObject>();
+            pillar->mesh               = assets.cubeMesh;
+            pillar->transform.scale    = XMFLOAT3(0.4f, 1.5f, 0.4f);
+            pillar->transform.position = XMFLOAT3(p[0], 0.5f, p[1]);   // 바닥(-1)부터 높이 3
+        }
+    }
+
+    // ---------------------------------------------------------------------------
 
     // 아이템: 층 수 + 2개를 원형으로 배치
     const int   itemCount = m_floor + 2;
@@ -73,8 +96,7 @@ void FloorScene::OnEnter()
 
     // 플레이어는 원점에서 시작
     m_player = Spawn<Player>(&GetCamera());
-    m_player->mesh           = assets.CharacterOrCube();
-    m_player->textureIndex   = assets.characterTexture;
+    assets.SetupCharacter(m_player);
     m_player->modelYawOffset = assets.characterYawOffset;
 
     char msg[96];
