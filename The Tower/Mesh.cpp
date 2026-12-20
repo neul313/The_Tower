@@ -1,19 +1,28 @@
 #include "Mesh.h"
 #include "D3DUtil.h"
 
+// 12.19 변경 
 void Mesh::Create(ID3D12Device* device, ID3D12GraphicsCommandList* commandList, const MeshData& data)
 {
     m_skinned = false;
     CreateBuffers(device, commandList, data.vertices.data(),
-                  static_cast<UINT>(data.vertices.size() * sizeof(Vertex)), sizeof(Vertex), data.indices);
+        static_cast<UINT>(data.vertices.size() * sizeof(Vertex)), sizeof(Vertex), data.indices);
+    m_subMeshes = { GpuSubMesh{ 0, m_indexCount, -1 } };   // 정적 메시는 아직 통째로 하나
 }
 
 void Mesh::CreateSkinned(ID3D12Device* device, ID3D12GraphicsCommandList* commandList, const SkinnedMeshData& data)
 {
     m_skinned = true;
     CreateBuffers(device, commandList, data.vertices.data(),
-                  static_cast<UINT>(data.vertices.size() * sizeof(SkinnedVertex)), sizeof(SkinnedVertex), data.indices);
+        static_cast<UINT>(data.vertices.size() * sizeof(SkinnedVertex)), sizeof(SkinnedVertex), data.indices);
+
+    m_subMeshes.clear();
+    for (const SubMesh& s : data.subMeshes)
+        m_subMeshes.push_back({ s.indexStart, s.indexCount, -1 });
+    if (m_subMeshes.empty())
+        m_subMeshes.push_back({ 0, m_indexCount, -1 });
 }
+// ================================================
 
 void Mesh::CreateBuffers(ID3D12Device* device, ID3D12GraphicsCommandList* commandList,
                          const void* vertexData, UINT vertexBytes, UINT vertexStride,
@@ -44,9 +53,28 @@ void Mesh::ReleaseUploadBuffers()
     m_indexUpload.Reset();
 }
 
-void Mesh::Draw(ID3D12GraphicsCommandList* commandList) const
+//void Mesh::Draw(ID3D12GraphicsCommandList* commandList) const
+//{
+//    commandList->IASetVertexBuffers(0, 1, &m_vertexBufferView);
+//    commandList->IASetIndexBuffer(&m_indexBufferView);
+//    commandList->DrawIndexedInstanced(m_indexCount, 1, 0, 0, 0);
+//}
+
+void Mesh::Bind(ID3D12GraphicsCommandList* commandList) const
 {
     commandList->IASetVertexBuffers(0, 1, &m_vertexBufferView);
     commandList->IASetIndexBuffer(&m_indexBufferView);
-    commandList->DrawIndexedInstanced(m_indexCount, 1, 0, 0, 0);
+}
+
+void Mesh::DrawSubMesh(ID3D12GraphicsCommandList* commandList, size_t i) const
+{
+    const GpuSubMesh& s = m_subMeshes[i];
+    commandList->DrawIndexedInstanced(s.indexCount, 1, s.indexStart, 0, 0);
+}
+
+void Mesh::Draw(ID3D12GraphicsCommandList* commandList) const
+{
+    Bind(commandList);
+    for (size_t i = 0; i < m_subMeshes.size(); ++i)
+        DrawSubMesh(commandList, i);
 }

@@ -187,3 +187,34 @@ MeshData CreateCube()
     };
     return data;
 }
+
+
+//12.19 추가 재질 정보 읽기
+void PrintMaterials(const aiScene* scene, const std::string& path)
+{
+    char msg[512];
+    sprintf_s(msg, "[Material] %s : materials %u, meshes %u, embedded textures %u\n",
+        path.c_str(), scene->mNumMaterials, scene->mNumMeshes, scene->mNumTextures);
+    OutputDebugStringA(msg);
+
+    for (unsigned int i = 0; i < scene->mNumMaterials; ++i)
+    {
+        const aiMaterial* mat = scene->mMaterials[i];
+        aiString name;
+        mat->Get(AI_MATKEY_NAME, name);
+        std::string line = "  [" + std::to_string(i) + "] " + name.C_Str();
+
+        for (aiTextureType type : { aiTextureType_DIFFUSE, aiTextureType_BASE_COLOR })
+        {
+            aiString tex;
+            if (mat->GetTexture(type, 0, &tex) == AI_SUCCESS)
+                line += std::string("  tex: ") + tex.C_Str();
+        }
+        OutputDebugStringA((line + "\n").c_str());
+    }
+    for (unsigned int m = 0; m < scene->mNumMeshes; ++m)
+    {
+        sprintf_s(msg, "  mesh %u -> material %u\n", m, scene->mMeshes[m]->mMaterialIndex);
+        OutputDebugStringA(msg);
+    }
+}

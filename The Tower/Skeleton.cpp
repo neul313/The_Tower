@@ -141,7 +141,24 @@ static int AddRigidBone(Skeleton& skel, int nodeIndex)
     return static_cast<int>(skel.boneOffsets.size()) - 1;
 }
 
-SkinnedMeshData LoadSkinnedModel(const std::string& path, bool normalize, const std::string& textureFolder)
+// [12.19 추가 ]재질 하나가 가리키는 베이스 컬러 파일 이름. 없으면 빈 문자열.
+static std::string MaterialTextureName(const aiScene* scene, unsigned int materialIndex)
+{
+    if (materialIndex >= scene->mNumMaterials) return {};
+    const aiMaterial* mat = scene->mMaterials[materialIndex];
+    aiString tex;
+    if (mat->GetTexture(aiTextureType_DIFFUSE, 0, &tex) != AI_SUCCESS &&
+        mat->GetTexture(aiTextureType_BASE_COLOR, 0, &tex) != AI_SUCCESS)
+        return {};
+
+    const std::string full = tex.C_Str();
+    if (full.empty() || full[0] == '*') return {};      // FBX 안에 묻힌 텍스처는 미지원
+    const size_t slash = full.find_last_of("/\\");
+    return (slash == std::string::npos) ? full : full.substr(slash + 1);
+}
+
+SkinnedMeshData LoadSkinnedModel(const std::string& path, bool normalize,
+    const std::string& textureFolder, const std::string& textureOverride)
 {
     Assimp::Importer importer;
 
@@ -169,15 +186,31 @@ SkinnedMeshData LoadSkinnedModel(const std::string& path, bool normalize, const 
     // 같은 이름의 뼈가 여러 메시에 나오면 같은 팔레트 번호를 쓴다.
     std::unordered_map<std::string, int> boneByName;
 
-    data.diffuseTexture = FindDiffuseTextureName(scene);
-    const bool hasTexture = !data.diffuseTexture.empty() &&
-                            std::filesystem::exists(textureFolder + data.diffuseTexture);
+    //data.diffuseTexture = FindDiffuseTextureName(scene);
+    //const bool hasTexture = !data.diffuseTexture.empty() &&
+    //                        std::filesystem::exists(textureFolder + data.diffuseTexture);
+    
 
     // --- 2) 메시: 정점 + 뼈 가중치 ---
+    // 12. 19 반목문 시작 부분 변경 hasTexutre가 메시다가 따로 정해 지도록
     for (unsigned int m = 0; m < scene->mNumMeshes; ++m)
     {
         const aiMesh* mesh = scene->mMeshes[m];
         const uint32_t baseVertex = static_cast<uint32_t>(data.vertices.size());
+
+        // --- 이 파츠의 텍스처 정하기 ---
+        //   1) override  2) Assets/<파츠이름>_basecolor.png  3) FBX 재질이 가리키는 파일
+        const std::string partName = skel.nodes[meshToNode[m]].name;
+        std::string texName = textureOverride;
+        if (texName.empty())
+        {
+            texName = partName + "_basecolor.png";
+            if (!std::filesystem::exists(textureFolder + texName))
+                texName = MaterialTextureName(scene, mesh->mMaterialIndex);
+        }
+        if (!texName.empty() && !std::filesystem::exists(textureFolder + texName))
+            texName.clear();
+        const bool hasTexture = !texName.empty();   // 없으면 정점 색을 법선 색으로 (어느 파츠가 빠졌는지 보이게)
 
         for (unsigned int i = 0; i < mesh->mNumVertices; ++i)
         {
@@ -253,12 +286,27 @@ SkinnedMeshData LoadSkinnedModel(const std::string& path, bool normalize, const 
             }
         }
 
+        // 12,19 추가. 
+        SubMesh sub;
+        sub.name = partName;
+        sub.texture = texName;
+        sub.indexStart = static_cast<uint32_t>(data.indices.size());
+
         for (unsigned int f = 0; f < mesh->mNumFaces; ++f)
         {
             const aiFace& face = mesh->mFaces[f];
             if (face.mNumIndices != 3) continue;
             for (unsigned int k = 0; k < 3; ++k)
                 data.indices.push_back(baseVertex + face.mIndices[k]);
+        }
+
+        sub.indexCount = static_cast<uint32_t>(data.indices.size()) - sub.indexStart;
+        if (sub.indexCount > 0)
+        {
+            data.subMeshes.push_back(sub);
+            OutputDebugStringA(("[Skeleton] part '" + partName + "' -> " +
+                (hasTexture ? "'" + texName + "'" : std::string("(no texture, normal colors)")) +
+                "\n").c_str());
         }
     }
 

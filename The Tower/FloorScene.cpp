@@ -34,7 +34,7 @@ FloorScene::FloorScene(int floor)
 static constexpr float kCourtyardScale = 0.03f;
 //   바닥 높이는 자동으로 맞춘다 (모델의 가장 낮은 점이 y = -1, 캐릭터 발 높이에 오게).
 //   가장 낮은 점이 땅이 아니라 땅 아래 장식 등이면 여기서 위아래로 보정한다.
-static constexpr float kCourtyardExtraY = -0.2f;
+static constexpr float kCourtyardExtraY = -0.15f;
 
 void FloorScene::OnEnter()
 {

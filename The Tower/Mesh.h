@@ -3,6 +3,15 @@
 #include "ModelLoader.h"
 #include "Skeleton.h"
 
+// 12.19 추가 GPU 쪽 파츠: 인덱스 범위 + 텍스처 칸
+struct GpuSubMesh
+{
+    UINT indexStart = 0;
+    UINT indexCount = 0;
+    int  textureSlot = -1;      // -1이면 GameObject::textureIndex를 쓴다 (큐브, 배경 등)
+};
+
+
 // GPU에 올라간 메시 하나 (정점 버퍼 + 인덱스 버퍼).
 // 원래 GameFramework 멤버였던 m_vertexBuffer, m_indexBuffer ... 를 클래스로 묶었다.
 // 같은 Mesh를 여러 GameObject가 가리키면 버퍼 하나로 여러 번 그린다. (몬스터 10마리 = 메시 1개)
@@ -27,6 +36,14 @@ public:
     UINT GetIndexCount() const { return m_indexCount; }
     bool IsSkinned() const     { return m_skinned; }
 
+    // 12. 19 추가 - 메시 첵스쳐 읽기위해서 
+    void Bind(ID3D12GraphicsCommandList* commandList) const;                  // 정점/인덱스 버퍼 연결
+    void DrawSubMesh(ID3D12GraphicsCommandList* commandList, size_t i) const;  // 파츠 하나 그리기
+
+    size_t            GetSubMeshCount() const { return m_subMeshes.size(); }
+    const GpuSubMesh& GetSubMesh(size_t i) const { return m_subMeshes[i]; }
+    void SetSubMeshTexture(size_t i, int slot) { if (i < m_subMeshes.size()) m_subMeshes[i].textureSlot = slot; }
+
 private:
     // 정점 형식과 상관없는 공통 부분: 버퍼 두 개를 만들고 뷰를 채운다.
     void CreateBuffers(ID3D12Device* device, ID3D12GraphicsCommandList* commandList,
@@ -41,4 +58,6 @@ private:
     D3D12_INDEX_BUFFER_VIEW  m_indexBufferView{};
     UINT m_indexCount = 0;
     bool m_skinned    = false;
+    // 12. 19 추가
+    std::vector<GpuSubMesh> m_subMeshes;
 };

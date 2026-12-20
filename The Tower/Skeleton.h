@@ -2,6 +2,7 @@
 #include "stdafx.h"
 #include <string>
 #include <vector>
+#include "ModelLoader.h"    // SubMesh
 
 // ===========================================================================
 // 스켈레탈 애니메이션 1단계: 뼈 계층 읽기
@@ -71,11 +72,17 @@ struct SkinnedMeshData
     std::vector<SkinnedVertex> vertices;
     std::vector<uint32_t>      indices;
     std::string                diffuseTexture;
+    std::vector<SubMesh>       subMeshes;       // [12.19 추가] 파츠별 인덱스 범위와 텍스처
     Skeleton                   skeleton;
 };
 
 // 뼈 정보까지 포함해서 모델을 읽는다. 실패하면 예외.
 //   normalize : true면 기본 자세 기준으로 원점 중심, 가장 긴 변 2로 맞춘다. (정점은 그대로 두고 루트 보정에 넣는다)
 //   뼈가 없는 메시(소품 등)는 자기 노드에 통째로 붙여서, 노드가 움직이면 같이 움직이게 한다.
+//SkinnedMeshData LoadSkinnedModel(const std::string& path, bool normalize = true,
+//                                 const std::string& textureFolder = "Assets/");
+
+// 12,19 변경. 
 SkinnedMeshData LoadSkinnedModel(const std::string& path, bool normalize = true,
-                                 const std::string& textureFolder = "Assets/");
+    const std::string& textureFolder = "Assets/",
+    const std::string& textureOverride = "");

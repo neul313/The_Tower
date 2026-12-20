@@ -556,12 +556,29 @@ void GameFramework::BuildMeshes()
     m_cubeMesh = std::make_unique<Mesh>();
     m_cubeMesh->Create(m_device.Get(), m_commandList.Get(), CreateCube());
 
+    //if (std::filesystem::exists(kModelPath))
+    //{
+    //    // 캐릭터는 뼈까지 읽는다. (뼈 계층은 출력 창에 트리로 찍힌다)
+    //    //SkinnedMeshData character = LoadSkinnedModel(kModelPath);
+    //    //12.19 변경
+    //    SkinnedMeshData character = LoadSkinnedModel(kModelPath, true, "Assets/", "character_Color.jpg");
+    //    m_characterMesh = std::make_unique<Mesh>();
+    //    m_characterMesh->CreateSkinned(m_device.Get(), m_commandList.Get(), character);
+    //    m_characterSkeleton = std::make_unique<Skeleton>(std::move(character.skeleton));
+    //}
+
+    // 위에서 아래로 수정 12.19
+
     if (std::filesystem::exists(kModelPath))
     {
-        // 캐릭터는 뼈까지 읽는다. (뼈 계층은 출력 창에 트리로 찍힌다)
         SkinnedMeshData character = LoadSkinnedModel(kModelPath);
         m_characterMesh = std::make_unique<Mesh>();
         m_characterMesh->CreateSkinned(m_device.Get(), m_commandList.Get(), character);
+
+        // 파츠마다 텍스처 칸 연결. 텍스처가 없는 파츠는 0(흰색) -> 정점의 법선 색이 그대로 보인다.
+        for (size_t s = 0; s < character.subMeshes.size(); ++s)
+            m_characterMesh->SetSubMeshTexture(s, static_cast<int>(LoadTextureCached(character.subMeshes[s].texture)));
+
         m_characterSkeleton = std::make_unique<Skeleton>(std::move(character.skeleton));
     }
 
@@ -674,6 +691,36 @@ bool GameFramework::BuildTexture(const std::string& fileName, UINT slot)
     m_device->CreateShaderResourceView(m_textures[slot].Get(), &srv, handle);
     return loaded;
 }
+
+// ===========================================================================
+// 12.19 추가
+// ===========================================================================
+
+UINT GameFramework::LoadTextureCached(const std::string& fileName)
+{
+    if (fileName.empty()) return 0;
+
+    auto found = m_textureSlotByName.find(fileName);
+    if (found != m_textureSlotByName.end()) return found->second;
+
+    if (m_nextTextureSlot >= kTextureSlots)
+    {
+        OutputDebugStringA(("Texture slots full, skipped: " + fileName + " (raise kTextureSlots)\n").c_str());
+        return 0;
+    }
+    if (!std::filesystem::exists(std::string(kTextureFolder) + fileName))
+    {
+        OutputDebugStringA(("Texture not found: " + fileName + "\n").c_str());
+        return 0;   // 없는 파일에 칸을 쓰지 않는다
+    }
+
+    const UINT slot = m_nextTextureSlot++;
+    BuildTexture(fileName, slot);
+    m_textureSlotByName[fileName] = slot;
+    return slot;
+}
+
+
 
 // ===========================================================================
 // 매 프레임
@@ -841,11 +888,24 @@ void GameFramework::Render()
         // i번 오브젝트 = 오브젝트 CB의 i번 칸 (Update에서 채운 곳)
         m_commandList->SetGraphicsRootConstantBufferView(0, objectCBBase + i * kObjectCBSize);
 
-        D3D12_GPU_DESCRIPTOR_HANDLE tex = srvBase;
-        tex.ptr += static_cast<UINT64>(obj.textureIndex) * m_srvDescriptorSize;
-        m_commandList->SetGraphicsRootDescriptorTable(1, tex);
+        //D3D12_GPU_DESCRIPTOR_HANDLE tex = srvBase;
+        //tex.ptr += static_cast<UINT64>(obj.textureIndex) * m_srvDescriptorSize;
+        //m_commandList->SetGraphicsRootDescriptorTable(1, tex);
 
-        obj.mesh->Draw(m_commandList.Get());
+        //obj.mesh->Draw(m_commandList.Get());
+
+        obj.mesh->Bind(m_commandList.Get());
+        for (size_t s = 0; s < obj.mesh->GetSubMeshCount(); ++s)
+        {
+            const GpuSubMesh& sub = obj.mesh->GetSubMesh(s);
+            const UINT slot = (sub.textureSlot >= 0) ? static_cast<UINT>(sub.textureSlot) : obj.textureIndex;
+
+            D3D12_GPU_DESCRIPTOR_HANDLE tex = srvBase;
+            tex.ptr += static_cast<UINT64>(slot) * m_srvDescriptorSize;
+            m_commandList->SetGraphicsRootDescriptorTable(1, tex);
+
+            obj.mesh->DrawSubMesh(m_commandList.Get(), s);
+        }
     }
 
     // 후면 버퍼: RENDER_TARGET -> PRESENT

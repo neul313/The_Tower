@@ -27,6 +27,16 @@ struct MeshData
     DirectX::XMFLOAT3 boundsMax{ 0.0f, 0.0f, 0.0f };
 };
 
+// 12.19추가
+// 메시 안의 한 파츠. 인덱스 버퍼의 [indexStart, indexStart + indexCount) 범위를 텍스처 하나로 그린다.
+struct SubMesh
+{
+    std::string name;               // 파츠 이름 (FBX 노드 이름: UpperBody, Shoes ...)
+    uint32_t    indexStart = 0;
+    uint32_t    indexCount = 0;
+    std::string texture;            // 베이스 컬러 파일 이름. 비어 있으면 텍스처 없음
+};
+
 // Assimp로 FBX(또는 OBJ 등)를 읽어 메시 하나로 합친다. 실패하면 예외.
 // 지금은 정적 메시만: 노드 변환을 정점에 미리 적용하고 애니메이션은 무시한다.
 //   normalize     : true면 원점 중심, 가장 긴 변 2로 크기를 맞춘다 (캐릭터 확인용).
@@ -40,5 +50,9 @@ MeshData LoadModel(const std::string& path, bool normalize = true,
 struct aiScene;
 std::string FindDiffuseTextureName(const aiScene* scene);
 
+// 12.19 추가 재질 정보
+void PrintMaterials(const aiScene* scene, const std::string& path);
+
 // 한 변이 2인 색깔 큐브 (모델 파일이 없을 때 대신 사용)
 MeshData CreateCube();
+

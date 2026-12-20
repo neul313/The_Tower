@@ -10,6 +10,7 @@
 
 #include <memory>
 #include <vector>
+#include <unordered_map>
 
 // ---------------------------------------------------------------------------
 // 프레임 리소스: 한 프레임을 그리는 데 필요한, "GPU가 다 쓸 때까지 건드리면 안 되는" 것들.
@@ -86,7 +87,14 @@ private:
     static constexpr UINT kMaxObjects   = Scene::kMaxObjects;  // 오브젝트 상수 버퍼 칸 수
     static constexpr UINT kMaxSkinnedObjects = 32;  // 한 프레임에 그릴 수 있는 스킨 오브젝트(캐릭터, 몬스터) 수
     static constexpr UINT kFrameCount   = 3;    // 프레임 리소스 벌 수. GPU보다 최대 2프레임 앞서 갈 수 있다
-    static constexpr UINT kTextureSlots = 4;    // SRV 힙 칸 수. 0 = 흰색, 1 = 캐릭터, 2 = 타이틀 그림, 3 = 배경
+    // 12. 19 3-> 64로 변경
+    static constexpr UINT kTextureSlots = 64;    // SRV 힙 칸 수. 0 = 흰색, 1 = 캐릭터, 2 = 타이틀 그림, 3 = 배경
+   
+    // 12.19 추가 
+    // 파일 이름으로 텍스처를 읽어 빈 칸에 넣고 칸 번호를 돌려준다. 같은 이름은 한 번만 읽는다.
+    // 파일이 없거나 칸이 모자라면 0(흰색). 명령 리스트가 열린 상태에서 호출.
+    UINT LoadTextureCached(const std::string& fileName);
+
 
     HWND m_hWnd   = nullptr;
     UINT m_width  = 0;
@@ -151,6 +159,12 @@ private:
     bool m_hasCharacterTexture = false;
     bool m_hasTitleTexture     = false;
     bool m_hasCourtyardTexture = false;
+
+    // 12.19 추가
+    // 이름으로 등록한 텍스처: 파일 이름 -> 칸 번호. 4번 칸부터 차례로 쓴다.
+    std::unordered_map<std::string, UINT> m_textureSlotByName;
+    UINT m_nextTextureSlot = 4;
+
 
     // 프레임 리소스 (명령 할당자 + 상수 버퍼). m_frameIndex번을 이번 프레임에 쓴다.
     FrameResource m_frames[kFrameCount];
