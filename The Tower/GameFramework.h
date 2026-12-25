@@ -88,7 +88,7 @@ private:
     static constexpr UINT kMaxSkinnedObjects = 32;  // 한 프레임에 그릴 수 있는 스킨 오브젝트(캐릭터, 몬스터) 수
     static constexpr UINT kFrameCount   = 3;    // 프레임 리소스 벌 수. GPU보다 최대 2프레임 앞서 갈 수 있다
     // 12. 19 3-> 64로 변경
-    static constexpr UINT kTextureSlots = 64;    // SRV 힙 칸 수. 0 = 흰색, 1 = 캐릭터, 2 = 타이틀 그림, 3 = 배경
+    static constexpr UINT kTextureSlots = 256;   // SRV 힙 칸 수. 0 = 흰색, 1 = 캐릭터, 2 = 타이틀 그림, 3 = 배경 64->256으로 수정. 배경 재질 수 고려
    
     // 12.19 추가 
     // 파일 이름으로 텍스처를 읽어 빈 칸에 넣고 칸 번호를 돌려준다. 같은 이름은 한 번만 읽는다.

@@ -142,20 +142,21 @@ static int AddRigidBone(Skeleton& skel, int nodeIndex)
 }
 
 // [12.19 추가 ]재질 하나가 가리키는 베이스 컬러 파일 이름. 없으면 빈 문자열.
-static std::string MaterialTextureName(const aiScene* scene, unsigned int materialIndex)
-{
-    if (materialIndex >= scene->mNumMaterials) return {};
-    const aiMaterial* mat = scene->mMaterials[materialIndex];
-    aiString tex;
-    if (mat->GetTexture(aiTextureType_DIFFUSE, 0, &tex) != AI_SUCCESS &&
-        mat->GetTexture(aiTextureType_BASE_COLOR, 0, &tex) != AI_SUCCESS)
-        return {};
-
-    const std::string full = tex.C_Str();
-    if (full.empty() || full[0] == '*') return {};      // FBX 안에 묻힌 텍스처는 미지원
-    const size_t slash = full.find_last_of("/\\");
-    return (slash == std::string::npos) ? full : full.substr(slash + 1);
-}
+// [12.25] 배경 텍스쳐 사용을 위해 ModelLoader.cpp로 옮김
+//static std::string MaterialTextureName(const aiScene* scene, unsigned int materialIndex)
+//{
+//    if (materialIndex >= scene->mNumMaterials) return {};
+//    const aiMaterial* mat = scene->mMaterials[materialIndex];
+//    aiString tex;
+//    if (mat->GetTexture(aiTextureType_DIFFUSE, 0, &tex) != AI_SUCCESS &&
+//        mat->GetTexture(aiTextureType_BASE_COLOR, 0, &tex) != AI_SUCCESS)
+//        return {};
+//
+//    const std::string full = tex.C_Str();
+//    if (full.empty() || full[0] == '*') return {};      // FBX 안에 묻힌 텍스처는 미지원
+//    const size_t slash = full.find_last_of("/\\");
+//    return (slash == std::string::npos) ? full : full.substr(slash + 1);
+//}
 
 SkinnedMeshData LoadSkinnedModel(const std::string& path, bool normalize,
     const std::string& textureFolder, const std::string& textureOverride)
@@ -165,15 +166,17 @@ SkinnedMeshData LoadSkinnedModel(const std::string& path, bool normalize,
     // 정적 모델(LoadModel)과 다른 점: PreTransformVertices를 쓰지 않는다.
     // 그 옵션은 노드 변환을 정점에 구워 넣고 뼈 정보를 없애 버린다.
     const unsigned int flags =
-        aiProcess_Triangulate           |
+        aiProcess_Triangulate |
         aiProcess_JoinIdenticalVertices |
-        aiProcess_GenSmoothNormals      |
-        aiProcess_LimitBoneWeights      |   // 정점 하나에 뼈 최대 4개
+        aiProcess_GenSmoothNormals |
+        aiProcess_LimitBoneWeights |   // 정점 하나에 뼈 최대 4개
         aiProcess_ConvertToLeftHanded;      // 노드, 뼈 오프셋, 애니메이션까지 같이 바뀐다
 
     const aiScene* scene = importer.ReadFile(path, flags);
     if (!scene || (scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE) || !scene->mRootNode || scene->mNumMeshes == 0)
         throw std::runtime_error(std::string("Assimp: ") + importer.GetErrorString());
+
+    PrintMaterials(scene, path);    // 12.25 추가: 캐릭터 재질과 텍스처 이름 확인용 출력
 
     SkinnedMeshData data;
     Skeleton& skel = data.skeleton;
@@ -186,10 +189,8 @@ SkinnedMeshData LoadSkinnedModel(const std::string& path, bool normalize,
     // 같은 이름의 뼈가 여러 메시에 나오면 같은 팔레트 번호를 쓴다.
     std::unordered_map<std::string, int> boneByName;
 
-    //data.diffuseTexture = FindDiffuseTextureName(scene);
-    //const bool hasTexture = !data.diffuseTexture.empty() &&
-    //                        std::filesystem::exists(textureFolder + data.diffuseTexture);
-    
+    data.diffuseTexture = FindDiffuseTextureName(scene);   // 12.25 다시 살림 (첫 재질의 텍스처 이름, 참고용)
+    // hasTexture는 아래 반복문에서 파츠마다 따로 정한다. (예전의 전체 공통 hasTexture는 쓰지 않음)
 
     // --- 2) 메시: 정점 + 뼈 가중치 ---
     // 12. 19 반목문 시작 부분 변경 hasTexutre가 메시다가 따로 정해 지도록
@@ -202,12 +203,24 @@ SkinnedMeshData LoadSkinnedModel(const std::string& path, bool normalize,
         //   1) override  2) Assets/<파츠이름>_basecolor.png  3) FBX 재질이 가리키는 파일
         const std::string partName = skel.nodes[meshToNode[m]].name;
         std::string texName = textureOverride;
+
+        // 12.25 수정: 주석 처리되어 있던 블록을 다시 살림.
+        //   이 블록이 꺼져 있으면 texName이 항상 빈 문자열이라 모든 파츠가 "텍스처 없음"이 된다.
         if (texName.empty())
         {
-            texName = partName + "_basecolor.png";
-            if (!std::filesystem::exists(textureFolder + texName))
-                texName = MaterialTextureName(scene, mesh->mMaterialIndex);
+            const std::string partFile = partName + "_basecolor.png";      // 12.25 예) "Belt_basecolor.png"
+            if (std::filesystem::exists(textureFolder + partFile))
+            {
+                texName = partFile;
+            }
+            else
+            {
+                // 12.25 추가: 못 찾았을 때 어떤 경로를 확인했는지 출력
+                OutputDebugStringA(("[Skeleton]   no file: " + textureFolder + partFile + "\n").c_str());
+                texName = MaterialTextureName(scene, mesh->mMaterialIndex); // 파츠 파일이 없으면 FBX 재질이 가리키는 파일
+            }
         }
+
         if (!texName.empty() && !std::filesystem::exists(textureFolder + texName))
             texName.clear();
         const bool hasTexture = !texName.empty();   // 없으면 정점 색을 법선 색으로 (어느 파츠가 빠졌는지 보이게)
@@ -349,7 +362,7 @@ SkinnedMeshData LoadSkinnedModel(const std::string& path, bool normalize,
     {
         const float scale = 2.0f / longest;
         const XMMATRIX fit = XMMatrixTranslation(-(minP.x + maxP.x) * 0.5f, -(minP.y + maxP.y) * 0.5f, -(minP.z + maxP.z) * 0.5f)
-                           * XMMatrixScaling(scale, scale, scale);
+            * XMMatrixScaling(scale, scale, scale);
         XMStoreFloat4x4(&skel.rootFix, globalInverse * fit);
         skel.ComputePalette(bindLocals, skel.bindPalette);
     }
@@ -357,8 +370,8 @@ SkinnedMeshData LoadSkinnedModel(const std::string& path, bool normalize,
     // --- 5) 확인용 출력 ---
     char msg[256];
     sprintf_s(msg, "[Skeleton] %s  nodes %zu, bones %u, vertices %zu, bind size %.2f x %.2f x %.2f\n",
-              path.c_str(), skel.nodes.size(), skel.BoneCount(), data.vertices.size(),
-              maxP.x - minP.x, maxP.y - minP.y, maxP.z - minP.z);
+        path.c_str(), skel.nodes.size(), skel.BoneCount(), data.vertices.size(),
+        maxP.x - minP.x, maxP.y - minP.y, maxP.z - minP.z);
     OutputDebugStringA(msg);
     skel.PrintHierarchy();
 

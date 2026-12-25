@@ -553,6 +553,13 @@ static const char* kCourtyardPath = "Assets/Tower_Courtyard.fbx";
 
 void GameFramework::BuildMeshes()
 {
+
+    // [12.25 임시] 프로그램이 실제로 보는 Assets 폴더와 그 안의 파일 이름
+    OutputDebugStringA(("[Assets] folder: " + std::filesystem::absolute("Assets").string() + "\n").c_str());
+    for (const auto& entry : std::filesystem::directory_iterator("Assets"))
+        OutputDebugStringA(("[Assets]   " + entry.path().filename().string() + "\n").c_str());
+
+
     m_cubeMesh = std::make_unique<Mesh>();
     m_cubeMesh->Create(m_device.Get(), m_commandList.Get(), CreateCube());
 
@@ -591,6 +598,11 @@ void GameFramework::BuildMeshes()
 
         m_courtyardMesh = std::make_unique<Mesh>();
         m_courtyardMesh->Create(m_device.Get(), m_commandList.Get(), courtyard);
+
+        //12.25
+        // [추가] 재질마다 텍스처 칸 연결. 없는 것은 0(흰색) -> 법선 색이 보인다.
+        for (size_t s = 0; s < courtyard.subMeshes.size(); ++s)
+            m_courtyardMesh->SetSubMeshTexture(s, static_cast<int>(LoadTextureCached(courtyard.subMeshes[s].texture)));
     }
 }
 

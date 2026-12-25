@@ -7,7 +7,14 @@ void Mesh::Create(ID3D12Device* device, ID3D12GraphicsCommandList* commandList, 
     m_skinned = false;
     CreateBuffers(device, commandList, data.vertices.data(),
         static_cast<UINT>(data.vertices.size() * sizeof(Vertex)), sizeof(Vertex), data.indices);
-    m_subMeshes = { GpuSubMesh{ 0, m_indexCount, -1 } };   // 정적 메시는 아직 통째로 하나
+   // m_subMeshes = { GpuSubMesh{ 0, m_indexCount, -1 } };   // 정적 메시는 아직 통째로 하나
+
+    //12.25추가
+    m_subMeshes.clear();
+    for (const SubMesh& s : data.subMeshes)
+        m_subMeshes.push_back({ s.indexStart, s.indexCount, -1 });
+    if (m_subMeshes.empty())                            // 큐브처럼 파츠 정보가 없으면 통째로 하나
+        m_subMeshes.push_back({ 0, m_indexCount, -1 });
 }
 
 void Mesh::CreateSkinned(ID3D12Device* device, ID3D12GraphicsCommandList* commandList, const SkinnedMeshData& data)
