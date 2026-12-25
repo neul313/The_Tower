@@ -4,6 +4,7 @@
 #include <assimp/Importer.hpp>
 #include <assimp/scene.h>
 #include <assimp/postprocess.h>
+#include <assimp/config.h> 
 
 #include <algorithm>
 #include <cfloat>
@@ -93,6 +94,69 @@ void Skeleton::PrintHierarchy() const
     }
 }
 
+// 12.26 이름에 part가 들어간 첫 애니메이션 번호
+int Skeleton::FindAnimation(const std::string& part) const
+{
+    for (size_t i = 0; i < animations.size(); ++i)
+        if (animations[i].name.find(part) != std::string::npos)
+            return static_cast<int>(i);
+    return -1;
+}
+
+// --------------------------------------------------------------------------
+// 12.26 애니메이션 보간
+// --------------------------------------------------------------------------
+
+// time을 사이에 둔 두 키 번호(i0, i1)와 그 사이 비율(t, 0~1)을 찾는다.
+// 범위 밖이면 처음이나 마지막 키에 고정한다.
+template <class Key>
+static void FindKeys(const std::vector<Key>& keys, float time, size_t& i0, size_t& i1, float& t)
+{
+    if (keys.size() == 1 || time <= keys.front().time) { i0 = i1 = 0; t = 0.0f; return; }
+    if (time >= keys.back().time) { i0 = i1 = keys.size() - 1; t = 0.0f; return; }
+
+    // time보다 뒤에 있는 첫 키 (키는 시간순이라 이분 탐색)
+    auto it = std::upper_bound(keys.begin(), keys.end(), time,
+        [](float v, const Key& k) { return v < k.time; });
+    i1 = static_cast<size_t>(it - keys.begin());
+    i0 = i1 - 1;
+
+    const float span = keys[i1].time - keys[i0].time;
+    t = (span > 0.0f) ? (time - keys[i0].time) / span : 0.0f;
+}
+
+void AnimationClip::Sample(float time, std::vector<XMFLOAT4X4>& locals) const
+{
+    for (const NodeTrack& track : tracks)
+    {
+        // 기본 자세를 크기/회전/위치로 분해해 둔다. 키가 없는 성분은 이 값을 그대로 쓴다.
+        XMVECTOR S, R, T;
+        XMMatrixDecompose(&S, &R, &T, XMLoadFloat4x4(&locals[track.node]));
+
+        size_t i0, i1;
+        float  t;
+        if (!track.positions.empty())
+        {
+            FindKeys(track.positions, time, i0, i1, t);
+            T = XMVectorLerp(XMLoadFloat3(&track.positions[i0].value),
+                XMLoadFloat3(&track.positions[i1].value), t);
+        }
+        if (!track.rotations.empty())
+        {
+            // 회전을 선형 보간하면 길이가 줄어 찌그러진다. 구면 선형 보간(Slerp)을 쓴다.
+            FindKeys(track.rotations, time, i0, i1, t);
+            R = XMQuaternionSlerp(XMLoadFloat4(&track.rotations[i0].value),
+                XMLoadFloat4(&track.rotations[i1].value), t);
+        }
+
+        // 행 벡터: 크기 -> 회전 -> 위치 순서로 곱한다 (Transform::GetWorld와 같은 순서)
+        const XMMATRIX local = XMMatrixScalingFromVector(S) * XMMatrixRotationQuaternion(R) * XMMatrixTranslationFromVector(T);
+        XMStoreFloat4x4(&locals[track.node], local);
+    }
+}
+// ---------------------------------------------------------------------------
+
+
 // ===========================================================================
 // 로딩
 // ===========================================================================
@@ -158,10 +222,88 @@ static int AddRigidBone(Skeleton& skel, int nodeIndex)
 //    return (slash == std::string::npos) ? full : full.substr(slash + 1);
 //}
 
+
+// 12.26 ---------------------------------------------------------------------------
+// 12.26 루트 뼈(Hips)의 위치 키를 쓸지. 캐릭터가 날아가거나 땅에 박히면 false로 바꿔 본다.
+static constexpr bool kUseRootTranslation = true;
+
+// 12.26 aiScene의 애니메이션을 읽어 skeleton의 뼈 번호에 연결한다. 시간은 틱 -> 초로 바꿔 둔다.
+//   - 뼈가 아닌 노드(Armature 등)의 트랙은 버린다. (파일마다 단위가 달라 캐릭터 크기가 바뀌는 것 방지)
+//   - 위치 키는 루트 뼈만 쓴다. 나머지 뼈는 기본 자세 위치 -> 다른 체형으로 만든 애니메이션도 팔다리 길이 유지
+static std::vector<AnimationClip> ReadAnimations(const aiScene* scene, const Skeleton& skel)
+{
+    std::unordered_map<std::string, int> nodeByName;
+    for (size_t i = 0; i < skel.nodes.size(); ++i)
+        nodeByName[skel.nodes[i].name] = static_cast<int>(i);
+
+    std::vector<AnimationClip> clips;
+    for (unsigned int a = 0; a < scene->mNumAnimations; ++a)
+    {
+        const aiAnimation* anim = scene->mAnimations[a];
+        const double tps = (anim->mTicksPerSecond > 0.0) ? anim->mTicksPerSecond : 25.0;   // 0이면 Assimp 기본값
+
+        AnimationClip clip;
+        clip.name = anim->mName.C_Str();
+        clip.duration = static_cast<float>(anim->mDuration / tps);
+
+        int skipped = 0;
+        std::string skippedNames;
+        for (unsigned int c = 0; c < anim->mNumChannels; ++c)
+        {
+            const aiNodeAnim* ch = anim->mChannels[c];
+            auto it = nodeByName.find(ch->mNodeName.C_Str());
+            if (it == nodeByName.end() || !skel.nodes[it->second].isBone)
+            {
+                if (skipped < 3) skippedNames += std::string(" ") + ch->mNodeName.C_Str();
+                ++skipped;
+                continue;
+            }
+
+            const int  node = it->second;
+            const int  parent = skel.nodes[node].parent;
+            const bool isRoot = (parent < 0) || !skel.nodes[parent].isBone;    // 부모가 뼈가 아니면 루트 뼈 (= Hips)
+
+            NodeTrack track;
+            track.node = node;
+
+            if (isRoot && kUseRootTranslation)
+            {
+                for (unsigned int k = 0; k < ch->mNumPositionKeys; ++k)
+                {
+                    const aiVectorKey& key = ch->mPositionKeys[k];
+                    track.positions.push_back({ static_cast<float>(key.mTime / tps),
+                                                XMFLOAT3(key.mValue.x, key.mValue.y, key.mValue.z) });
+                }
+            }
+            for (unsigned int k = 0; k < ch->mNumRotationKeys; ++k)
+            {
+                const aiQuatKey& key = ch->mRotationKeys[k];
+                // Assimp 쿼터니언은 (w, x, y, z), DirectXMath는 (x, y, z, w) 순서
+                track.rotations.push_back({ static_cast<float>(key.mTime / tps),
+                                            XMFLOAT4(key.mValue.x, key.mValue.y, key.mValue.z, key.mValue.w) });
+            }
+            clip.tracks.push_back(std::move(track));
+        }
+
+        char msg[256];
+        sprintf_s(msg, "[Anim] '%s'  %.2f s  tracks %zu  skipped %d", clip.name.c_str(), clip.duration, clip.tracks.size(), skipped);
+        OutputDebugStringA((std::string(msg) + (skipped ? "  (e.g." + skippedNames + ")" : "") + "\n").c_str());
+        clips.push_back(std::move(clip));
+    }
+    return clips;
+}
+// ---------------------------------------------------------------------------12.26
+
 SkinnedMeshData LoadSkinnedModel(const std::string& path, bool normalize,
     const std::string& textureFolder, const std::string& textureOverride)
 {
     Assimp::Importer importer;
+
+    // 12.26 피벗을 노드 변환에 합쳐서 $AssimpFbx$ 보조 노드를 만들지 않는다.
+    // 애니메이션(LoadAnimations)과 같은 설정이어야 뼈 회전값의 기준이 맞는다.
+    // 다르면 PreRotation이 두 번 적용돼서 팔다리가 꺾인다.
+    // 제발제발제발 정상적으로 나와주라
+    importer.SetPropertyBool(AI_CONFIG_IMPORT_FBX_PRESERVE_PIVOTS, false);
 
     // 정적 모델(LoadModel)과 다른 점: PreTransformVertices를 쓰지 않는다.
     // 그 옵션은 노드 변환을 정점에 구워 넣고 뼈 정보를 없애 버린다.
@@ -283,6 +425,9 @@ SkinnedMeshData LoadSkinnedModel(const std::string& path, bool normalize,
 
         // 가중치가 없는 정점(또는 뼈 없는 메시 전체)은 메시의 노드에 통째로 붙인다.
         int rigidBone = -1;
+        unsigned int unweighted = 0;        // 12.26 확인용: 가중치 없는 정점 수. 캐릭터가 이상하게 되서 확인용. 
+
+
         for (unsigned int i = 0; i < mesh->mNumVertices; ++i)
         {
             SkinnedVertex& v = data.vertices[baseVertex + i];
@@ -292,11 +437,21 @@ SkinnedMeshData LoadSkinnedModel(const std::string& path, bool normalize,
                 if (rigidBone < 0) rigidBone = AddRigidBone(skel, meshToNode[m]);
                 v.boneIndices[0] = static_cast<uint8_t>(rigidBone);
                 v.boneWeights[0] = 1.0f;
+                ++unweighted;               // 12.26
             }
             else
             {
                 for (float& w : v.boneWeights) w /= sum;    // 합이 정확히 1이 되게
             }
+        }
+
+        // 12.26 확인용 출력: 0이 아니면 그 정점들은 애니메이션을 따라가지 않는다
+        if (unweighted > 0)
+        {
+            char msg[160];
+            sprintf_s(msg, "[Skeleton]   part '%s': %u of %u vertices have no bone weights\n",
+                partName.c_str(), unweighted, mesh->mNumVertices);
+            OutputDebugStringA(msg);
         }
 
         // 12,19 추가. 
@@ -376,4 +531,24 @@ SkinnedMeshData LoadSkinnedModel(const std::string& path, bool normalize,
     skel.PrintHierarchy();
 
     return data;
+}
+
+
+// 12.26 애니메이션 전용 FBX 읽기
+std::vector<AnimationClip> LoadAnimations(const std::string& path, const Skeleton& skeleton)
+{
+    Assimp::Importer importer;
+    // FBX의 피벗 정보 때문에 "mixamorig:Hips_$AssimpFbx$_Rotation" 같은 보조 노드가 생기면
+    // 트랙 이름이 뼈 이름과 안 맞는다. 피벗을 노드 변환에 합쳐서 보조 노드를 만들지 않게 한다.
+    importer.SetPropertyBool(AI_CONFIG_IMPORT_FBX_PRESERVE_PIVOTS, false);
+
+    // 캐릭터와 같은 좌표계 변환을 해야 키 값이 맞는다.
+    const aiScene* scene = importer.ReadFile(path, aiProcess_ConvertToLeftHanded);
+    if (!scene || !scene->mRootNode)
+        throw std::runtime_error(std::string("Assimp: ") + importer.GetErrorString());
+
+    std::vector<AnimationClip> clips = ReadAnimations(scene, skeleton);
+    if (clips.empty())
+        OutputDebugStringA(("[Anim] no animations in " + path + "\n").c_str());
+    return clips;
 }

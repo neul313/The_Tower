@@ -32,6 +32,33 @@ struct SkinnedVertex
 };
 static_assert(sizeof(SkinnedVertex) == 56, "SkinnedVertex layout must match the input layout");
 
+// ===========================================================================
+// 12.26 키프레임 애니메이션 구현
+//   클립 하나 = 뼈별 트랙 여러 개. 트랙 = 시간별 위치/회전 키.
+//   Sample(time)이 키 사이를 보간해서 뼈 로컬 변환을 만들고, 그다음은 ComputePalette가 한다.
+// ===========================================================================
+struct VectorKey { float time; DirectX::XMFLOAT3 value; };   // 시간(초) + 위치
+struct QuatKey { float time; DirectX::XMFLOAT4 value; };     // 시간(초) + 회전 쿼터니언 (x, y, z, w)
+
+struct NodeTrack
+{
+    int node = -1;                          // Skeleton::nodes 번호
+    std::vector<VectorKey> positions;       // 비어 있으면 기본 자세의 위치를 쓴다 (루트 뼈만 채움)
+    std::vector<QuatKey>   rotations;
+};
+
+struct AnimationClip
+{
+    std::string name;                       // 파일 이름으로 정함
+    float duration = 0.0f;                  // 초
+    std::vector<NodeTrack> tracks;
+
+    // time(초) 시점의 자세를 locals에 덮어쓴다.
+    // 트랙이 없는 뼈는 locals에 있던 값을 그대로 둔다.
+    void Sample(float time, std::vector<DirectX::XMFLOAT4X4>& locals) const;
+};
+// ===========================================================================
+
 struct SkeletonNode
 {
     std::string        name;
@@ -65,6 +92,12 @@ public:
 
     // 출력 창에 계층을 들여쓰기 트리로 찍는다. 정점이 붙은 뼈는 [bone n]으로 표시.
     void PrintHierarchy() const;
+
+    //12,26
+    std::vector<AnimationClip> animations;   // 이 뼈 구조로 재생할 수 있는 애니메이션들
+
+    // 12.26 이름에 part가 들어간 첫 애니메이션 번호. 없으면 -1. (예: "Walk" -> "Walking")
+    int FindAnimation(const std::string& part) const;
 };
 
 struct SkinnedMeshData
@@ -86,3 +119,8 @@ struct SkinnedMeshData
 SkinnedMeshData LoadSkinnedModel(const std::string& path, bool normalize = true,
     const std::string& textureFolder = "Assets/",
     const std::string& textureOverride = "");
+
+
+// 12.26 애니메이션만 들어 있는 FBX(Mixamo "Without Skin")에서 클립(애니메이션~)을 읽어 skeleton의 뼈에 연결한다.
+// 뼈 이름(mixamorig:...)이 같아야 한다.
+std::vector<AnimationClip> LoadAnimations(const std::string& path, const Skeleton& skeleton);

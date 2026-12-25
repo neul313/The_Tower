@@ -587,6 +587,31 @@ void GameFramework::BuildMeshes()
             m_characterMesh->SetSubMeshTexture(s, static_cast<int>(LoadTextureCached(character.subMeshes[s].texture)));
 
         m_characterSkeleton = std::make_unique<Skeleton>(std::move(character.skeleton));
+
+
+        // 12.26 애니메이션 파일 읽기. 클립 이름은 파일 이름으로 바꾼다 (Mixamo는 전부 "mixamo.com"이라서)
+        const char* animFiles[] = { "Assets/Idle.fbx", "Assets/Walking.fbx", "Assets/Running.fbx" };
+        for (const char* file : animFiles)
+        {
+            if (!std::filesystem::exists(file))
+            {
+                OutputDebugStringA(("[Anim] file not found: " + std::string(file) + "\n").c_str());
+                continue;
+            }
+            try
+            {
+                for (AnimationClip& clip : LoadAnimations(file, *m_characterSkeleton))
+                {
+                    clip.name = std::filesystem::path(file).stem().string();     // "Walking"
+                    m_characterSkeleton->animations.push_back(std::move(clip));
+                }
+            }
+            catch (const std::exception& e)
+            {
+                // 파일 하나가 잘못돼도 게임은 계속 실행되게
+                OutputDebugStringA(("[Anim] load failed: " + std::string(file) + " : " + e.what() + "\n").c_str());
+            }
+        }
     }
 
     // 배경: 크기를 정규화하지 않고 원래 크기로 읽는다. (크기는 FloorScene에서 scale로 맞춘다)
