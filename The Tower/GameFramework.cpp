@@ -590,7 +590,8 @@ void GameFramework::BuildMeshes()
 
 
         // 12.26 애니메이션 파일 읽기. 클립 이름은 파일 이름으로 바꾼다 (Mixamo는 전부 "mixamo.com"이라서)
-        const char* animFiles[] = { "Assets/Idle.fbx", "Assets/Walking.fbx", "Assets/Running.fbx" };
+        // (01.02 Roll 추가)
+        const char* animFiles[] = { "Assets/Idle.fbx", "Assets/Walking.fbx", "Assets/Running.fbx", "Assets/Roll.fbx" };
         for (const char* file : animFiles)
         {
             if (!std::filesystem::exists(file))

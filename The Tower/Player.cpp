@@ -7,112 +7,95 @@
 
 using namespace DirectX;
 
-// 12.26 본격적인 애니메이션 시작, 테스트 종료
+// 01.02 애니메이션 코드 분리함.
 
-//void Player::UpdateBoneTest(float dt)
-//{
-//    if (!skeleton) return;
-//
-//    if (!Input::IsKeyDown('K'))
-//    {
-//        if (m_testing) bonePalette = skeleton->bindPalette;     // 떼면 기본 자세로
-//        m_testing = false;
-//        return;
-//    }
-//
-//    if (m_testNode == -2)
-//    {
-//        m_testNode = skeleton->FindNode("Spine");
-//        if (m_testNode < 0) m_testNode = skeleton->FindNode("spine");
-//        OutputDebugStringA(m_testNode >= 0
-//            ? ("[BoneTest] bending node: " + skeleton->nodes[m_testNode].name + "\n").c_str()
-//            : "[BoneTest] no node named Spine (check the hierarchy in the output window)\n");
-//    }
-//    if (m_testNode < 0) return;
-//
-//    m_testing   = true;
-//    m_testTime += dt;
-//
-//    // 기본 자세 로컬 변환을 복사한 뒤, 척추 하나만 "기본 자세 위에 회전을 더한다".
-//    // 회전을 왼쪽에 곱하면 그 뼈 자신의 축 기준으로 돈다. (행 벡터: 먼저 돌리고, 그다음 원래 자리로)
-//    skeleton->GetBindLocals(m_testLocals);
-//    const float angle = std::sin(m_testTime * 3.0f) * 0.6f;    // 약 ±34도
-//    const XMMATRIX bent = XMMatrixRotationX(angle) * XMLoadFloat4x4(&m_testLocals[m_testNode]);
-//    XMStoreFloat4x4(&m_testLocals[m_testNode], bent);
-//
-//    skeleton->ComputePalette(m_testLocals, bonePalette);
-//}
+// 01.02 Roll 클립이 없을 때 쓰는 구르기 시간(초)
+static constexpr float kDefaultRollTime = 0.6f;
 
-// 12.26 상태에 맞는 클립 번호. 그 클립이 없으면 비슷한 것으로 대신한다.
-//   달리기 없음 -> 걷기, 걷기 없음 -> 대기, 대기도 없음 -> 0번 클립
-int Player::FindClipFor(MoveState state) const
+
+// ---------------------------------------------------------------------------
+// 01.02 이동 도우미
+// ---------------------------------------------------------------------------
+XMFLOAT3 Player::InputDirection(float moveForward, float moveRight) const
 {
-    if (!skeleton || skeleton->animations.empty()) return -1;
-
-    int index = -1;
-    if (state == MoveState::Run)                index = skeleton->FindAnimation("Run");
-    if (index < 0 && state != MoveState::Idle)  index = skeleton->FindAnimation("Walk");
-    if (index < 0)                              index = skeleton->FindAnimation("Idle");
-    if (index < 0)                              index = 0;
-    return index;
-}
-
-// 12.26 애니메이션 재생: 기본 자세 -> 클립으로 덮어쓰기 -> 뼈 최종 행렬
-// 제발 잘됏으면
-void Player::UpdateAnimation(float dt, MoveState state)
-{
-    const int want = FindClipFor(state);
-    if (want < 0) return;               // 애니메이션이 하나도 없으면 기본 자세(bonePalette) 그대로
-
-    if (want != m_animIndex)
-    {
-        m_animIndex = want;
-        m_animTime = 0.0f;             // 클립이 바뀌면 처음부터 (부드러운 전환은 다음 단계에서 블렌딩으로)
-    }
-
-    const AnimationClip& clip = skeleton->animations[m_animIndex];
-    m_animTime += dt;
-    if (clip.duration > 0.0f)
-        m_animTime = std::fmod(m_animTime, clip.duration);     // 끝나면 처음으로 (반복 재생)
-
-    skeleton->GetBindLocals(m_animLocals);                // 1) 기본 자세에서 시작
-    clip.Sample(m_animTime, m_animLocals);                // 2) 키프레임 보간으로 덮어쓰기
-    skeleton->ComputePalette(m_animLocals, bonePalette);  // 3) 뼈 최종 행렬 (프레임워크가 GPU로 올린다)
-}
-
-
-void Player::Update(float dt)
-{
-    float moveForward = 0.0f, moveRight = 0.0f;
-    if (Input::IsKeyDown('W')) moveForward += 1.0f;
-    if (Input::IsKeyDown('S')) moveForward -= 1.0f;
-    if (Input::IsKeyDown('D')) moveRight += 1.0f;
-    if (Input::IsKeyDown('A')) moveRight -= 1.0f;
-
-    // 12.26 이동 상태 결정 -> 애니메이션. 멈춰 있을 때도 대기 동작이 나오도록 return보다 먼저 부른다.
-    const bool moving = (moveForward != 0.0f || moveRight != 0.0f);
-    const bool running = moving && Input::IsKeyDown(VK_SHIFT);
-    UpdateAnimation(dt, running ? MoveState::Run : (moving ? MoveState::Walk : MoveState::Idle));
-
-    if (!moving) return;
-
-    // 카메라가 보는 방향 기준으로 이동 방향을 정한다.
     const XMFLOAT3 f = m_camera->GetForwardXZ();
     const XMFLOAT3 r = m_camera->GetRightXZ();
     XMVECTOR dir = XMVectorAdd(XMVectorScale(XMLoadFloat3(&f), moveForward),
         XMVectorScale(XMLoadFloat3(&r), moveRight));
     dir = XMVector3Normalize(dir);      // 대각선이 더 빨라지지 않게 길이 1로
 
-    const float speed = running ? moveSpeed * runMultiplier : moveSpeed;
+    XMFLOAT3 out;
+    XMStoreFloat3(&out, dir);
+    return out;
+}
 
-    // 위치 += 방향 x 속도 x dt  -> FPS와 상관없이 1초에 같은 거리
-    XMVECTOR pos = XMLoadFloat3(&transform.position);
-    pos = XMVectorAdd(pos, XMVectorScale(dir, speed * dt));
-    XMStoreFloat3(&transform.position, pos);
+XMFLOAT3 Player::FacingDirection() const
+{
+    // rotation.y = atan2(x, z) + modelYawOffset 으로 정했으므로 반대로 풀면 바라보는 방향
+    const float yaw = transform.rotation.y - modelYawOffset;
+    return XMFLOAT3(std::sin(yaw), 0.0f, std::cos(yaw));
+}
+
+void Player::MoveAndFace(const XMFLOAT3& dir, float distance)
+{
+    // 위치 += 방향 x 거리  (거리 = 속도 x dt -> FPS와 상관없이 1초에 같은 거리)
+    transform.position.x += dir.x * distance;
+    transform.position.z += dir.z * distance;
 
     // 움직이는 방향을 바라보게 한다.
     //   RotationY(θ)는 +Z를 (sinθ, 0, cosθ)로 돌리므로 θ = atan2(x, z)면 +Z가 dir을 향한다.
-    XMFLOAT3 d;
-    XMStoreFloat3(&d, dir);
-    transform.rotation.y = std::atan2(d.x, d.z) + modelYawOffset;
+    transform.rotation.y = std::atan2(dir.x, dir.z) + modelYawOffset;
+}
+
+void Player::StartRoll(const XMFLOAT3& dir)
+{
+    m_rollDir = dir;
+    m_rollTimer = rollDuration;             // 01.02 클립 길이와 상관없이 정해진 시간만 구른다
+
+    // 애니메이션도 rollDuration 안에 끝나게 빠르게 재생. 클립이 없으면 이동만 한다.
+    m_animator.PlayOnceFor("Roll", rollDuration);
+}
+
+
+// ---------------------------------------------------------------------------
+// 매 프레임
+// ---------------------------------------------------------------------------
+void Player::Update(float dt)
+{
+    // SetSkeleton은 매 프레임 불러도 된다. 뼈 구조가 같으면 아무 일도 안 한다.
+    // (skeleton은 생성 후 SetupCharacter에서 들어오므로 생성자가 아니라 여기서 연결)
+    m_animator.SetSkeleton(skeleton);
+
+    float moveForward = 0.0f, moveRight = 0.0f;
+    if (Input::IsKeyDown('W')) moveForward += 1.0f;
+    if (Input::IsKeyDown('S')) moveForward -= 1.0f;
+    if (Input::IsKeyDown('D')) moveRight   += 1.0f;
+    if (Input::IsKeyDown('A')) moveRight   -= 1.0f;
+
+    const bool moving  = (moveForward != 0.0f || moveRight != 0.0f);
+    const bool running = moving && Input::IsKeyDown(VK_CONTROL);      // 01.02 달리기: Ctrl
+
+    // --- 01.02 구르기 시작: Shift를 누른 순간 한 번 (구르는 중에는 다시 시작하지 않음) ---
+    if (m_rollTimer <= 0.0f && Input::IsKeyPressed(VK_SHIFT))
+        StartRoll(moving ? InputDirection(moveForward, moveRight) : FacingDirection());
+
+    // --- 01.02 구르는 중: 입력 무시, 정해진 방향으로 이동 ---
+    if (m_rollTimer > 0.0f)
+    {
+        m_rollTimer -= dt;
+        MoveAndFace(m_rollDir, (rollDistance / rollDuration) * dt);
+        m_animator.Update(dt, bonePalette);
+        return;
+    }
+
+    // --- 반복 동작: 무엇을 할지만 정하고 재생은 Animator에게 ---
+    if (running)     m_animator.PlayAny({ "Run", "Walk", "Idle" });
+    else if (moving) m_animator.PlayAny({ "Walk", "Idle" });
+    else             m_animator.PlayAny({ "Idle" });
+    m_animator.Update(dt, bonePalette);     // 멈춰 있을 때도 대기 동작이 나오도록 return보다 먼저
+
+    if (!moving) return;
+
+    const float speed = running ? moveSpeed * runMultiplier : moveSpeed;
+    MoveAndFace(InputDirection(moveForward, moveRight), speed * dt);
 }
